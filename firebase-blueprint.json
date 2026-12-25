@@ -1,0 +1,148 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user profile for a signed-in CricPlay scorer",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the user"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Display name shown in the CricPlay header and profile"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 160,
+          "description": "Verified account email address (owner-only)"
+        },
+        "photoUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 512,
+          "description": "Optional avatar image URL"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was created"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was last updated"
+        }
+      },
+      "required": ["uid", "displayName", "email", "createdAt", "updatedAt"]
+    },
+    "Match": {
+      "title": "Match",
+      "description": "Cricket match room owned by a signed-in user with rules, teams, events, and summary",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique match document identifier"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the match creator"
+        },
+        "code": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 10,
+          "pattern": "^[A-Z0-9]+$",
+          "description": "Short uppercase room share code"
+        },
+        "tournament": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 80,
+          "description": "Optional tournament or series name"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Match title"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["upcoming", "live", "completed"],
+          "description": "Current match phase"
+        },
+        "config": {
+          "type": "object",
+          "description": "Match rule configuration including overs, playersPerTeam, extras, and bowler limits"
+        },
+        "teams": {
+          "type": "object",
+          "description": "Team A and Team B metadata and bounded squad arrays"
+        },
+        "events": {
+          "type": "array",
+          "description": "Bounded ordered list of match scoring events"
+        },
+        "summary": {
+          "type": "object",
+          "description": "Computed compact match summary for list rendering"
+        },
+        "version": {
+          "type": "number",
+          "description": "Monotonically increasing revision counter"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the match was created"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the match was last updated"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "code",
+        "tournament",
+        "title",
+        "status",
+        "config",
+        "teams",
+        "events",
+        "summary",
+        "version",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only user profile documents containing verified email and display preferences"
+    },
+    "/matches/{matchId}": {
+      "schema": { "$ref": "#/entities/Match" },
+      "description": "User-owned cricket match rooms synced across devices"
+    }
+  }
+}
