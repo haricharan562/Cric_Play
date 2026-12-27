@@ -1,9 +1,9 @@
 import { ArrowLeft, LogIn, LogOut, Moon, Sun } from "lucide-react";
 import { useState } from "react";
 
-import { signInWithGoogle, signOutUser, type UserProfileDoc } from "@/lib/firebase";
 import { initials } from "@/lib/cricket/types";
 import type { LocalMatch } from "@/lib/cricket/store";
+import type { UserProfileDoc } from "@/lib/supabase-auth";
 
 import { SectionTitle } from "./parts";
 
@@ -51,6 +51,8 @@ export function ProfileScreen({
   theme,
   onToggleTheme,
   onSaveName,
+  onSignIn,
+  onSignOut,
   onSignedOut,
   onBack,
   onNotify,
@@ -61,6 +63,8 @@ export function ProfileScreen({
   theme: "dark" | "light";
   onToggleTheme: () => void;
   onSaveName: (nextName: string) => Promise<void>;
+  onSignIn: () => Promise<void>;
+  onSignOut: () => Promise<void>;
   onSignedOut: () => void;
   onBack: () => void;
   onNotify: (msg: string) => void;
@@ -88,7 +92,7 @@ export function ProfileScreen({
   const handleSignIn = async () => {
     setBusy(true);
     try {
-      await signInWithGoogle();
+      await onSignIn();
       onBack();
     } catch {
       onNotify("Sign-in didn't go through. Please try again.");
@@ -101,7 +105,7 @@ export function ProfileScreen({
     setBusy(true);
     try {
       if (!isGuest) {
-        await signOutUser();
+        await onSignOut();
       }
       onSignedOut();
     } catch {

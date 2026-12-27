@@ -1,19 +1,5 @@
-import {
-  Timestamp,
-  collection,
-  deleteDoc,
-  doc,
-  limit,
-  onSnapshot,
-  query,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-  where,
-  type DocumentData,
-} from "firebase/firestore";
-
-import { OperationType, db, handleFirestoreError } from "@/lib/firebase";
+import { supabase } from "@/integrations/supabase/client";
+import type { Database, Json } from "@/integrations/supabase/types";
 
 import { summarize } from "./analytics";
 import { replay, statusOf } from "./replay";
@@ -30,7 +16,6 @@ import {
   type WicketKind,
 } from "./types";
 
-const MATCHES_PATH = "matches";
 const WICKET_KINDS: ReadonlySet<string> = new Set([
   "bowled",
   "caught",
@@ -44,13 +29,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** Recursively strip undefined properties so Firestore writes never fail on optional keys. */
-function stripUndefinedValue(value: unknown): unknown {
+/** Recursively strip undefined properties before storing JSON in Supabase. */
+function stripUndefinedValue(value: unknown): Json {
   if (Array.isArray(value)) {
     return value.map((item) => stripUndefinedValue(item));
   }
   if (isRecord(value)) {
-    const out: Record<string, unknown> = {};
+    const out: Record<string, Json> = {};
     for (const [k, v] of Object.entries(value)) {
       if (v !== undefined) {
         out[k] = stripUndefinedValue(v);
@@ -58,11 +43,12 @@ function stripUndefinedValue(value: unknown): unknown {
     }
     return out;
   }
-  return value;
+  if (value === null || typeof value === "string" || typeof value === "boolean") return value;
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  throw new Error("Match data contains a value that cannot be stored in Supabase.");
 }
 
 function toIsoString(value: unknown): string {
-  if (value instanceof Timestamp) return value.toDate().toISOString();
   if (typeof value === "string") return value;
   return new Date().toISOString();
 }
@@ -202,6 +188,8 @@ function parseEvents(raw: unknown): MatchEvent[] {
       out.push({ t: "batter", id: item["id"], ...stamp });
     } else if (t === "bowler" && typeof item["id"] === "string") {
       out.push({ t: "bowler", id: item["id"], ...stamp });
+    } else if (t === "retire" && typeof item["id"] === "string") {
+      out.push({ t: "retire", id: item["id"], ...stamp });
     } else if (t === "replace" && typeof item["from"] === "string" && typeof item["to"] === "string") {
       out.push({ t: "replace", from: item["from"], to: item["to"], ...stamp });
     } else if (t === "swap") {
@@ -213,37 +201,39 @@ function parseEvents(raw: unknown): MatchEvent[] {
   return out;
 }
 
-function docToMatch(id: string, data: DocumentData): LocalMatch | null {
+type MatchRow = Database["public"]["Tables"]["matches"]["Row"];
+
+function rowToMatch(data: MatchRow): LocalMatch | null {
   if (
-    typeof data["code"] !== "string" ||
-    typeof data["title"] !== "string" ||
-    typeof data["tournament"] !== "string"
+    typeof data.code !== "string" ||
+    typeof data.title !== "string" ||
+    typeof data.tournament !== "string"
   ) {
     return null;
   }
-  const teams = parseTeams(data["teams"]);
+  const teams = parseTeams(data.teams);
   if (!teams) return null;
 
-  const config = parseConfig(data["config"]);
-  const events = parseEvents(data["events"]);
+  const config = parseConfig(data.config);
+  const events = parseEvents(data.events);
   // Always recompute state/summary from events so legacy or partial docs can never crash MatchCard.
   const state = replay(config, teams, events);
   const summary = summarize(state, config, teams);
 
   return {
-    id,
-    code: data["code"],
-    tournament: data["tournament"],
-    title: data["title"],
+    id: data.id,
+    code: data.code,
+    tournament: data.tournament,
+    title: data.title,
     status: statusOf(state),
     config,
     teams,
     events,
     summary,
     isOwner: true,
-    version: typeof data["version"] === "number" ? data["version"] : 1,
-    createdAt: toIsoString(data["createdAt"]),
-    updatedAt: toIsoString(data["updatedAt"]),
+    version: typeof data.version === "number" ? data.version : 1,
+    createdAt: toIsoString(data.created_at),
+    updatedAt: toIsoString(data.updated_at),
   };
 }
 
@@ -252,57 +242,56 @@ export function subscribeCloudMatches(
   onMatches: (matches: LocalMatch[]) => void,
   onError?: (err: Error) => void,
 ): () => void {
-  const q = query(collection(db, MATCHES_PATH), where("ownerId", "==", uid), limit(100));
+  let stopped = false;
+  const refresh = async () => {
+    if (stopped) return;
+    const { data, error } = await supabase
+      .from("matches")
+      .select("*")
+      .eq("owner_id", uid)
+      .order("updated_at", { ascending: false })
+      .limit(100);
+    if (error) {
+      onError?.(error);
+      return;
+    }
+    const next = data.flatMap((row) => {
+      const parsed = rowToMatch(row);
+      return parsed ? [parsed] : [];
+    });
+    onMatches(next);
+  };
 
-  return onSnapshot(
-    q,
-    (snapshot) => {
-      const next: LocalMatch[] = [];
-      for (const snap of snapshot.docs) {
-        const parsed = docToMatch(snap.id, snap.data());
-        if (parsed) next.push(parsed);
-      }
-      onMatches(next.toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
-    },
-    (error) => {
-      try {
-        handleFirestoreError(error, OperationType.LIST, MATCHES_PATH);
-      } catch (wrapped) {
-        if (onError && wrapped instanceof Error) {
-          onError(wrapped);
-        }
-      }
-    },
-  );
+  void refresh();
+  const interval = window.setInterval(() => void refresh(), 10_000);
+
+  return () => {
+    stopped = true;
+    window.clearInterval(interval);
+  };
 }
 
 export async function createCloudMatch(uid: string, match: LocalMatch): Promise<void> {
-  const path = `${MATCHES_PATH}/${match.id}`;
-  try {
-    await setDoc(doc(db, MATCHES_PATH, match.id), {
-      id: match.id,
-      ownerId: uid,
-      code: match.code.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 10),
-      tournament: match.tournament.slice(0, 80),
-      title: (match.title.trim() || "Cricket Match").slice(0, 120),
-      status: match.status,
-      config: stripUndefinedValue(match.config),
-      teams: stripUndefinedValue(match.teams),
-      events: stripUndefinedValue(match.events),
-      summary: stripUndefinedValue(match.summary),
-      version: Math.max(1, match.version),
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, path);
-  }
+  const { error } = await supabase.from("matches").insert({
+    id: match.id,
+    owner_id: uid,
+    code: match.code.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 10),
+    tournament: match.tournament.slice(0, 80),
+    title: (match.title.trim() || "Cricket Match").slice(0, 120),
+    status: match.status,
+    config: stripUndefinedValue(match.config),
+    teams: stripUndefinedValue(match.teams),
+    events: stripUndefinedValue(match.events),
+    summary: stripUndefinedValue(match.summary),
+    version: Math.max(1, match.version),
+  });
+  if (error) throw error;
 }
 
-export async function updateCloudMatch(match: LocalMatch): Promise<void> {
-  const path = `${MATCHES_PATH}/${match.id}`;
-  try {
-    await updateDoc(doc(db, MATCHES_PATH, match.id), {
+export async function updateCloudMatch(uid: string, match: LocalMatch): Promise<void> {
+  const { error } = await supabase
+    .from("matches")
+    .update({
       tournament: match.tournament.slice(0, 80),
       title: (match.title.trim() || "Cricket Match").slice(0, 120),
       status: match.status,
@@ -311,18 +300,14 @@ export async function updateCloudMatch(match: LocalMatch): Promise<void> {
       events: stripUndefinedValue(match.events),
       summary: stripUndefinedValue(match.summary),
       version: Math.max(1, match.version),
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
-  }
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", match.id)
+    .eq("owner_id", uid);
+  if (error) throw error;
 }
 
 export async function deleteCloudMatch(matchId: string): Promise<void> {
-  const path = `${MATCHES_PATH}/${matchId}`;
-  try {
-    await deleteDoc(doc(db, MATCHES_PATH, matchId));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
-  }
+  const { error } = await supabase.from("matches").delete().eq("id", matchId);
+  if (error) throw error;
 }

@@ -1,7 +1,7 @@
 import { Loader2, Moon, Sun } from "lucide-react";
 import { useState } from "react";
 
-import { signInWithGoogle } from "@/lib/firebase";
+import { signInWithSupabaseGoogle } from "@/lib/supabase-auth";
 
 import { OverStrip, Wordmark } from "./parts";
 
@@ -43,20 +43,11 @@ export function SignInScreen({
   const handleGoogle = async () => {
     setBusy(true);
     setError(null);
+
     try {
-      await signInWithGoogle();
+      await signInWithSupabaseGoogle();
     } catch (err) {
-      const code =
-        typeof err === "object" && err !== null && "code" in err && typeof err.code === "string"
-          ? err.code
-          : "";
-      if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
-        setError(null);
-      } else if (code === "auth/popup-blocked") {
-        setError("Your browser blocked the sign-in popup. Please allow popups and try again.");
-      } else {
-        setError("Sign-in didn't go through. Please try again.");
-      }
+      setError(err instanceof Error ? err.message : "Sign-in didn't go through. Please try again.");
     } finally {
       setBusy(false);
     }

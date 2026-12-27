@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { onAuthStateChanged, type User } from "firebase/auth";
+import type { User } from "@supabase/supabase-js";
 import { Lock, LogIn, Moon, Plus, QrCode, Search, Sun, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
@@ -28,12 +28,14 @@ import {
 } from "@/lib/cricket/store";
 import type { Config, Teams } from "@/lib/cricket/types";
 import {
-  auth,
-  ensureUserProfile,
-  signInWithGoogle,
-  updateUserDisplayName,
+  ensureSupabaseUserProfile,
+  fallbackSupabaseUserProfile,
+  signInWithSupabaseGoogle,
+  signOutSupabase,
+  updateSupabaseUserDisplayName,
   type UserProfileDoc,
-} from "@/lib/firebase";
+} from "@/lib/supabase-auth";
+import { supabase } from "@/integrations/supabase/client";
 
 export const Route = createFileRoute("/")({
   component: Index,
@@ -90,29 +92,27 @@ function Index() {
     }, 2600);
   }, []);
 
-  // Load saved theme and guest flag on mount, then subscribe to Firebase Auth.
+  // Load saved theme and guest flag on mount, then subscribe to Supabase Auth.
   useEffect(() => {
     const savedTheme = loadTheme();
     setTheme(savedTheme);
     document.documentElement.classList.toggle("dark", savedTheme === "dark");
     setGuestMode(readGuestFlag());
 
-    const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      const nextUser = session?.user ?? null;
       setUser(nextUser);
       if (nextUser) {
         setGuestMode(false);
         writeGuestFlag(false);
-        void ensureUserProfile(nextUser)
+        void ensureSupabaseUserProfile(nextUser)
           .then((docData) => {
             setProfile(docData);
           })
           .catch(() => {
-            setProfile({
-              uid: nextUser.uid,
-              displayName: nextUser.displayName ?? nextUser.email?.split("@")[0] ?? "Scorer",
-              email: nextUser.email ?? "",
-              ...(nextUser.photoURL ? { photoUrl: nextUser.photoURL } : {}),
-            });
+            setProfile(fallbackSupabaseUserProfile(nextUser));
           });
       } else {
         setProfile(null);
@@ -120,11 +120,11 @@ function Index() {
       setAuthReady(true);
     });
 
-    return unsubscribe;
+    return () => subscription.unsubscribe();
   }, []);
 
-  // Sync matches from Firestore when signed in, or from localStorage when in guest mode.
-  const uid = user?.uid ?? null;
+  // Sync matches from Supabase when signed in, or from localStorage when in guest mode.
+  const uid = user?.id ?? null;
   useEffect(() => {
     if (!authReady) return;
     if (uid) {
@@ -166,7 +166,7 @@ function Index() {
 
   const handleGuestSignIn = async () => {
     try {
-      await signInWithGoogle();
+      await signInWithSupabaseGoogle();
     } catch {
       showNotice("Sign-in didn't go through. Please try again.");
     }
@@ -180,7 +180,7 @@ function Index() {
     const existingCodes = new Set(matches.map((m) => m.code));
     const created = buildMatch({ ...input, existingCodes });
     setMatches((prev) => [created, ...prev]);
-    void createCloudMatch(user.uid, created).catch(() => {
+    void createCloudMatch(user.id, created).catch(() => {
       showNotice("Couldn't save match to cloud");
     });
     setInitialRoomView("room");
@@ -197,7 +197,7 @@ function Index() {
     const existingCodes = new Set(matches.map((m) => m.code));
     const created = buildMatch({ ...input, existingCodes });
     setMatches((prev) => [created, ...prev]);
-    void createCloudMatch(user.uid, created).catch(() => {
+    void createCloudMatch(user.id, created).catch(() => {
       showNotice("Couldn't save rematch to cloud");
     });
     setInitialRoomView("score");
@@ -212,7 +212,8 @@ function Index() {
       return;
     }
     setMatches((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
-    void updateCloudMatch(updated).catch(() => {
+    void updateCloudMatch(user.id, updated).catch((error: unknown) => {
+      console.error("Supabase match sync failed:", error);
       showNotice("Couldn't sync latest update");
     });
   };
@@ -277,7 +278,9 @@ function Index() {
   const upcomingMatches = useMemo(() => filtered.filter((m) => m.status === "upcoming"), [filtered]);
   const completedMatches = useMemo(() => filtered.filter((m) => m.status === "completed"), [filtered]);
 
-  const displayName = profile?.displayName ?? user?.displayName ?? (guestMode ? "Guest" : "");
+  const displayName =
+    profile?.displayName ??
+    (user ? fallbackSupabaseUserProfile(user).displayName : guestMode ? "Guest" : "");
   const firstName = displayName ? displayName.split(" ")[0] : "";
 
   if (!introDone || !authReady) {
@@ -320,9 +323,11 @@ function Index() {
           onToggleTheme={toggleTheme}
           onSaveName={async (nextName) => {
             if (!user) return;
-            const saved = await updateUserDisplayName(user, nextName);
+            const saved = await updateSupabaseUserDisplayName(user, nextName);
             setProfile((prev) => (prev ? { ...prev, displayName: saved } : prev));
           }}
+          onSignIn={signInWithSupabaseGoogle}
+          onSignOut={signOutSupabase}
           onSignedOut={() => {
             writeGuestFlag(false);
             setGuestMode(false);

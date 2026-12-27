@@ -22,6 +22,7 @@ import { HeadRow, StatRow } from "./ScoreBoard";
 import { BallPlate, SectionTitle, TeamBadge } from "./parts";
 
 function howOut(b: BatterStat, teams: Teams, atCrease: boolean): string {
+  if (b.retired) return "retired";
   if (!b.out) return atCrease ? "batting" : "not out";
   if (b.out.kind === "runout") return "run out";
   const bowler = playerName(teams, b.out.bowler);
@@ -36,11 +37,15 @@ function InningsCard({
   config,
   teams,
   live,
+  onEditBatter,
+  onRetireBatter,
 }: {
   inn: InningsState;
   config: Config;
   teams: Teams;
   live: boolean;
+  onEditBatter?: (id: string) => void;
+  onRetireBatter?: (id: string) => void;
 }) {
   const team = teams[inn.batting];
   const extras = inn.extras.wd + inn.extras.nb + inn.extras.b + inn.extras.lb;
@@ -63,14 +68,34 @@ function InningsCard({
           const b = inn.batters[id];
           if (!b) return null;
           const atCrease = live && !inn.closed && (id === inn.striker || id === inn.nonStriker);
+          const canManage = atCrease && Boolean(onEditBatter) && Boolean(onRetireBatter);
           return (
-            <StatRow
-              key={id}
-              name={playerDisplayName(teams, id)}
-              detail={howOut(b, teams, atCrease)}
-              strong={!b.out}
-              cols={[b.runs, b.balls, b.fours, b.sixes, fmt(strikeRate(b.runs, b.balls), 1)]}
-            />
+            <div key={id}>
+              <StatRow
+                name={playerDisplayName(teams, id)}
+                detail={howOut(b, teams, atCrease)}
+                strong={!b.out}
+                cols={[b.runs, b.balls, b.fours, b.sixes, fmt(strikeRate(b.runs, b.balls), 1)]}
+              />
+              {canManage ? (
+                <div className="flex gap-1.5 pb-1.5">
+                  <button
+                    type="button"
+                    onClick={() => onEditBatter?.(id)}
+                    className="rounded-lg bg-secondary px-2 py-1 text-[11px] font-semibold text-muted-foreground hover:text-foreground"
+                  >
+                    Edit batter
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onRetireBatter?.(id)}
+                    className="rounded-lg bg-secondary px-2 py-1 text-[11px] font-semibold text-muted-foreground hover:text-foreground"
+                  >
+                    Retire batter
+                  </button>
+                </div>
+              ) : null}
+            </div>
           );
         })}
         <div className="border-t border-border py-2 text-xs">
@@ -129,7 +154,19 @@ function InningsCard({
   );
 }
 
-export function Scorecard({ state, config, teams }: { state: MatchState; config: Config; teams: Teams }) {
+export function Scorecard({
+  state,
+  config,
+  teams,
+  onEditBatter,
+  onRetireBatter,
+}: {
+  state: MatchState;
+  config: Config;
+  teams: Teams;
+  onEditBatter?: (id: string) => void;
+  onRetireBatter?: (id: string) => void;
+}) {
   return (
     <div className="flex flex-col gap-8">
       {state.innings.map((inn, i) => (
@@ -139,6 +176,8 @@ export function Scorecard({ state, config, teams }: { state: MatchState; config:
           config={config}
           teams={teams}
           live={state.phase === "live" && i === state.innings.length - 1}
+          onEditBatter={onEditBatter}
+          onRetireBatter={onRetireBatter}
         />
       ))}
     </div>

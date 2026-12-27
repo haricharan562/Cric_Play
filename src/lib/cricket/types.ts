@@ -62,6 +62,8 @@ export type MatchEvent = (
   | { t: "batter"; id: string }
   | { t: "bowler"; id: string }
   | { t: "swap" }
+  /** A batter leaves the crease without being dismissed. */
+  | { t: "retire"; id: string }
   /** Corrects a wrongly picked batter: `to` takes over `from`'s place at the crease and the runs scored so far. */
   | { t: "replace"; from: string; to: string }
   | { t: "end" }
@@ -74,6 +76,7 @@ export type BatterStat = {
   fours: number;
   sixes: number;
   out: { kind: WicketKind; bowler: string | null } | null;
+  retired: boolean;
 };
 
 export type BowlerStat = {

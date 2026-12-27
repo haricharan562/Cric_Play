@@ -30,6 +30,8 @@ import { MatchTimingBar } from "./MatchTimingBar";
 import { MvpCard } from "./MvpCard";
 import { PickPlayer, StartInnings } from "./Pickers";
 import { RematchSetup } from "./RematchSetup";
+import { CreaseBatterActions } from "./CreaseBatterActions";
+import { EditorHeader } from "./MatchRoomEditorHeader";
 import { Crease, EventFlash, ScoreBoard } from "./ScoreBoard";
 import { ScorePad } from "./ScorePad";
 import { CommentaryList, Highlights, OverSummaries, RecentOvers, Scorecard } from "./Scorecard";
@@ -38,23 +40,6 @@ import { SectionTitle, StatusPill } from "./parts";
 
 type ViewMode = "room" | "score" | "teams" | "teams-preview" | "rules" | "rematch";
 type Tab = "live" | "scorecard" | "commentary";
-
-function EditorHeader({ title, onBack, label = "Back" }: { title: string; onBack: () => void; label?: string }) {
-  return (
-    <div className="flex items-center gap-3">
-      <button
-        type="button"
-        onClick={onBack}
-        className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-secondary text-foreground hover:bg-muted"
-        aria-label={label}
-      >
-        <ArrowLeft className="h-5 w-5" />
-      </button>
-      <h1 className="font-display text-2xl font-bold text-foreground">{title}</h1>
-    </div>
-  );
-}
-
 export function MatchRoom({
   match,
   initialView = "room",
@@ -83,10 +68,8 @@ export function MatchRoom({
 
   const state = useMemo(() => replay(match.config, match.teams, match.events), [match]);
   const inn = state.innings[state.innings.length - 1];
-  const upcoming = state.phase === "setup";
-  const live = state.phase === "live" && Boolean(inn);
-  const done = state.phase === "done";
-  const problem = startProblem(match.teams);
+  const upcoming = state.phase === "setup"; const live = state.phase === "live" && Boolean(inn);
+  const done = state.phase === "done"; const problem = startProblem(match.teams);
   const picked = { a: playingXI(match.teams.a).length, b: playingXI(match.teams.b).length };
   const spacedCode = `${match.code.slice(0, 3)} ${match.code.slice(3)}`;
 
@@ -342,20 +325,17 @@ export function MatchRoom({
                     />
                   </div>
                 ) : null}
-                <div className="mt-2 flex flex-wrap gap-1.5">
-                  {[inn.striker, inn.nonStriker].map((id) =>
-                    id ? (
-                      <button
-                        key={id}
-                        type="button"
-                        onClick={() => setEditingBatter(editingBatter === id ? null : id)}
-                        className="rounded-lg px-2 py-1 text-[11px] font-semibold text-muted-foreground hover:bg-secondary hover:text-foreground"
-                      >
-                        Edit {playerName(match.teams, id)}
-                      </button>
-                    ) : null,
-                  )}
-                </div>
+                <CreaseBatterActions
+                  inn={inn}
+                  teams={match.teams}
+                  editingBatter={editingBatter}
+                  onEdit={(id) => setEditingBatter(editingBatter === id ? null : id)}
+                  onRetire={(id) => {
+                    if (pushEvent({ t: "retire", id })) {
+                      onNotify(`${playerName(match.teams, id)} retired`);
+                    }
+                  }}
+                />
               </div>
             ) : null}
 
@@ -579,7 +559,28 @@ export function MatchRoom({
 
           {!upcoming && tab === "scorecard" ? (
             <div className="flex flex-col gap-5">
-              <Scorecard state={state} config={match.config} teams={match.teams} />
+              <Scorecard
+                state={state}
+                config={match.config}
+                teams={match.teams}
+                onEditBatter={
+                  canScore && live
+                    ? (id) => {
+                        setEditingBatter(id);
+                        setView("score");
+                      }
+                    : undefined
+                }
+                onRetireBatter={
+                  canScore && live
+                    ? (id) => {
+                        if (pushEvent({ t: "retire", id })) {
+                          onNotify(`${playerName(match.teams, id)} retired`);
+                        }
+                      }
+                    : undefined
+                }
+              />
               <Highlights state={state} teams={match.teams} hideMvp />
             </div>
           ) : null}

@@ -71,7 +71,7 @@ function newInnings(batting: TeamKey): InningsState {
 
 function addBatter(inn: InningsState, id: string) {
   if (inn.batters[id]) return;
-  inn.batters[id] = { id, runs: 0, balls: 0, fours: 0, sixes: 0, out: null };
+  inn.batters[id] = { id, runs: 0, balls: 0, fours: 0, sixes: 0, out: null, retired: false };
   inn.battingOrder.push(id);
 }
 
@@ -108,6 +108,12 @@ export function whyNot(state: MatchState, event: MatchEvent, config: Config, tea
     case "end":
       return null;
     case "swap":
+      if (!inn.striker || !inn.nonStriker) return "There is only one batter at the crease.";
+      return null;
+    case "retire":
+      if (event.id !== inn.striker && event.id !== inn.nonStriker) {
+        return "Only a batter at the crease can retire.";
+      }
       if (!inn.striker || !inn.nonStriker) return "There is only one batter at the crease.";
       return null;
     case "batter":
@@ -431,6 +437,16 @@ function replaceBatter(inn: InningsState, from: string, to: string, teams: Teams
   if (oldName !== newName) {
     inn.commentary = inn.commentary.map((line) => ({ ...line, text: line.text.replaceAll(oldName, newName) }));
   }
+
+}
+
+function retireBatter(inn: InningsState, id: string): void {
+  const batter = inn.batters[id];
+  if (!batter) return;
+  batter.retired = true;
+  if (inn.striker === id) inn.striker = null;
+  else if (inn.nonStriker === id) inn.nonStriker = null;
+  inn.needsBatter = true;
 }
 
 export function replay(config: Config, teams: Teams, events: readonly MatchEvent[]): MatchState {
@@ -474,6 +490,9 @@ export function replay(config: Config, teams: Teams, events: readonly MatchEvent
         if (inn) {
           [inn.striker, inn.nonStriker] = [inn.nonStriker, inn.striker];
         }
+        break;
+      case "retire":
+        if (inn) retireBatter(inn, event.id);
         break;
       case "replace":
         if (inn) replaceBatter(inn, event.from, event.to, teams);
